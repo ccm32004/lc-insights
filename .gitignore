@@ -1,0 +1,10 @@
+node_modules/
+.env
+scripts/discovery/.cache/
+data/*.db
+data/*.db-wal
+data/*.db-shm
+data/ingest-failures.jsonl
+dist/
+*.log
+.DS_Store

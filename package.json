@@ -1,0 +1,26 @@
+{
+  "name": "leetcode-intelligence",
+  "version": "1.0.0",
+  "description": "",
+  "main": "index.js",
+  "scripts": {
+    "test": "tsx --test src/db.test.ts",
+    "db:init": "tsx src/init-db.ts",
+    "discovery": "node scripts/discovery/run.js"
+  },
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "dependencies": {
+    "leetcode-query": "^2.0.1"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2"
+  }
+}
