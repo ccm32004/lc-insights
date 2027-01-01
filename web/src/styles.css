@@ -1,0 +1,236 @@
+/*
+ * Terminal theme: near-black page, green/cyan text, monospace for numbers
+ * and the title, sans-serif for problem titles so they stay readable.
+ * Class names come from App.tsx, Dashboard.tsx, ReviewQueue.tsx, TopicTable.tsx.
+ */
+
+:root {
+  --bg: #0b0f0c;
+  --surface: #121812;
+  --surface-2: #182018;
+  --border: #243028;
+  --text: #d4e8d4;
+  --muted: #7f9a82;
+  --accent: #3dff9a;
+  --accent-2: #5eead4;
+  --link: #5eead4;
+  --overdue: #ff8a80;
+  --easy: #7ee787;
+  --medium: #e3b341;
+  --hard: #ff7b72;
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --sans: system-ui, -apple-system, sans-serif;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--sans);
+}
+
+.page {
+  max-width: 1100px;
+  margin: 0 auto;
+  padding: 2rem 1.5rem 3rem;
+}
+
+.page h1 {
+  margin: 0 0 0.35rem;
+  font-family: var(--mono);
+  font-size: 1.45rem;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  color: var(--accent);
+}
+
+/* Prompt-style caret after the title. */
+.page h1::before {
+  content: "> ";
+  color: var(--accent-2);
+}
+
+.page h2 {
+  margin: 1.75rem 0 0.5rem;
+  font-family: var(--mono);
+  font-size: 1.05rem;
+  font-weight: 600;
+  color: var(--accent-2);
+}
+
+.as-of {
+  margin: 0;
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 0.8rem;
+}
+
+.error {
+  color: var(--overdue);
+  font-family: var(--mono);
+}
+
+.headlines {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 1rem;
+  margin: 0.75rem 0 1.5rem;
+}
+
+.headline {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 1rem 1.2rem 1.1rem;
+}
+
+.headline h2 {
+  margin: 0 0 0.3rem;
+  font-size: 0.95rem;
+  color: var(--accent);
+}
+
+.headline ol {
+  margin: 0.6rem 0 0;
+  padding-left: 1.2rem;
+  line-height: 1.65;
+}
+
+.headline strong {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.blurb,
+.empty {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.82rem;
+}
+
+.review-intro {
+  margin: 0 0 0.75rem;
+}
+
+.review-list {
+  list-style: none;
+  margin: 0.75rem 0 0;
+  padding: 0;
+}
+
+.review-list li {
+  padding: 0.7rem 0;
+  border-top: 1px solid var(--border);
+}
+
+.review-list a {
+  color: var(--link);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.review-list a:hover {
+  color: var(--accent);
+  text-decoration: underline;
+}
+
+.review-meta {
+  display: block;
+  margin-top: 0.2rem;
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 0.75rem;
+}
+
+/* Difficulty word in the review meta line. */
+.diff-Easy {
+  color: var(--easy);
+}
+
+.diff-Medium {
+  color: var(--medium);
+}
+
+.diff-Hard {
+  color: var(--hard);
+}
+
+.review-reason {
+  margin: 0.3rem 0 0;
+  color: var(--text);
+  font-size: 0.84rem;
+  line-height: 1.45;
+}
+
+.topic-table {
+  width: 100%;
+  border-collapse: collapse;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  font-size: 0.85rem;
+}
+
+.topic-table th,
+.topic-table td {
+  padding: 0.5rem 0.7rem;
+  border-bottom: 1px solid var(--border);
+  text-align: right;
+  white-space: nowrap;
+}
+
+/* Numbers in monospace; category names stay sans. */
+.topic-table td:not(:first-child),
+.topic-table th {
+  font-family: var(--mono);
+}
+
+.topic-table th:first-child,
+.topic-table td:first-child {
+  text-align: left;
+  font-family: var(--sans);
+}
+
+.topic-table th {
+  background: var(--surface-2);
+  color: var(--muted);
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  cursor: pointer;
+  user-select: none;
+}
+
+.topic-table th:hover {
+  color: var(--accent);
+  background: #1c281e;
+}
+
+.topic-table tbody tr:hover {
+  background: var(--surface-2);
+}
+
+.topic-table td.overdue {
+  color: var(--overdue);
+  font-weight: 600;
+}
+
+.topic-table tr.empty-row {
+  color: var(--muted);
+  opacity: 0.7;
+}
+
+@media (max-width: 640px) {
+  .page {
+    padding: 1.25rem 0.9rem 2rem;
+  }
+
+  .topic-table {
+    display: block;
+    overflow-x: auto;
+  }
+}

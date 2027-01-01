@@ -7,9 +7,10 @@
  *
  * Both load the same three tables (problems, problem_tags, submissions),
  * then compute counts in TypeScript. Source code and error text are not loaded.
- * Personal difficulty and assistance are counted on topic rows; they do not
- * change ranking yet (that is Step 3). Notes are stored on submissions but
- * are not part of topic analytics (a note is not a hardness signal).
+ * Personal difficulty and assistance, when set, decide a problem's struggle
+ * score (and so its topic's weakness); unrated problems fall back to submit
+ * counts. Notes are stored on submissions but are not part of analytics
+ * (a note is not a hardness signal).
  */
 import type { DatabaseSync } from "node:sqlite";
 import { CATEGORY_NAMES, categoriesForTags } from "./topics";
@@ -34,7 +35,8 @@ export type Page<T> = {
  * url opens the problem on LeetCode; your submissions and code are there
  * when you are logged in, so this app does not serve them.
  * personalDifficulty / assistanceLevel come from your latest rated submit
- * (prefer an Accepted one). Both are null until you set them in the UI.
+ * (prefer an Accepted one). Both are null until something writes them
+ * (planned: a browser extension right after you solve).
  */
 export type ProblemSummary = {
   frontendId: string;
@@ -57,7 +59,13 @@ export type ProblemSummary = {
   attemptsOnLatestAcceptedDay: number | null;
   personalDifficulty: string | null;
   assistanceLevel: string | null;
+  /** 0, 0.5 or 1. How much you struggled; see struggleScore(). */
+  struggleScore: number;
+  /** "rating" if your rating/assistance decided the score, else "submits". */
+  struggleSource: StruggleSource;
 };
+
+export type StruggleSource = "rating" | "submits";
 
 /** How many problems in a topic are LeetCode Easy / Medium / Hard. */
 export type OfficialDifficultyMix = {
@@ -92,16 +100,18 @@ export type AssistanceMix = {
  * Stats for one official tag. Not a "practice this next" ranking.
  * overdue = last submit on any problem with this tag was >= reviewIntervalDays ago.
  *
- * cleanLatestSolveRate looks only at solved problems, and only at the day of
- * each one's latest Accepted. A messy first solve in 2024 does not count
- * against you if you redid it cleanly later. Null when nothing is solved.
+ * weakness is the average struggleScore of every problem in the topic,
+ * unsolved ones included. ratedCount says how many of those scores came from
+ * your own rating rather than submit counts. Null when the topic is empty.
  */
 export type TopicAnalytics = {
   topic: string;
   attemptedCount: number;
   solvedCount: number;
-  /** Share of solved problems whose latest solve took 1 submit that day (0–1). */
-  cleanLatestSolveRate: number | null;
+  /** Average struggle score, 0 (no trouble) to 1 (struggled on everything). */
+  weakness: number | null;
+  /** Problems whose score came from your rating/assistance. */
+  ratedCount: number;
   lastAttemptAt: number | null;
   lastAcceptedAt: number | null;
   daysSincePractice: number | null;
@@ -272,7 +282,8 @@ function emptyTopic(topic: string): TopicAnalytics {
     topic,
     attemptedCount: 0,
     solvedCount: 0,
-    cleanLatestSolveRate: null,
+    weakness: null,
+    ratedCount: 0,
     lastAttemptAt: null,
     lastAcceptedAt: null,
     daysSincePractice: null,
@@ -404,6 +415,52 @@ function attemptsOnLatestAcceptedDay(subs: SubRow[]): number | null {
   return count;
 }
 
+const DIFFICULTY_SCORE: Record<string, number> = {
+  Easy: 0,
+  Medium: 0.5,
+  Hard: 1,
+};
+
+const ASSISTANCE_SCORE: Record<string, number> = {
+  None: 0,
+  Hints: 0.5,
+  Solution: 1,
+};
+
+/**
+ * How much you struggled on one problem: 0, 0.5 or 1.
+ *
+ * If you rated it (personal difficulty and/or assistance), your rating wins:
+ *   the higher of difficulty (Easy 0, Medium 0.5, Hard 1) and
+ *   help (None 0, Hints 0.5, Solution 1).
+ *   Example: rated Easy but needed the Solution → 1.
+ *
+ * Otherwise fall back to submits:
+ *   never solved → 1
+ *   latest solve took 1 submit that day → 0
+ *   latest solve took 2+ submits that day → 0.5
+ */
+function struggleScore(
+  personalDifficulty: string | null,
+  assistanceLevel: string | null,
+  attemptsOnLatestDay: number | null
+): { score: number; source: StruggleSource } {
+  if (personalDifficulty != null || assistanceLevel != null) {
+    const difficulty =
+      personalDifficulty == null ? 0 : DIFFICULTY_SCORE[personalDifficulty] ?? 0;
+    const help =
+      assistanceLevel == null ? 0 : ASSISTANCE_SCORE[assistanceLevel] ?? 0;
+
+    return { score: Math.max(difficulty, help), source: "rating" };
+  }
+
+  if (attemptsOnLatestDay == null) {
+    return { score: 1, source: "submits" };
+  }
+
+  return { score: attemptsOnLatestDay === 1 ? 0 : 0.5, source: "submits" };
+}
+
 /**
  * One explorer row. Returns null if this problem has no submissions
  * (ingest always stores at least one, but we still guard).
@@ -426,6 +483,12 @@ function summarizeProblem(
     accepted.length === 0
       ? null
       : accepted.reduce((best, s) => (earlier(best, s) ? s : best));
+  const latestDay = attemptsOnLatestAcceptedDay(subs);
+  const struggle = struggleScore(
+    personal.personalDifficulty,
+    personal.assistanceLevel,
+    latestDay
+  );
 
   return {
     frontendId: problem.frontend_id,
@@ -440,9 +503,11 @@ function summarizeProblem(
     lastAcceptedAt: latestAccepted == null ? null : latestAccepted.timestamp,
     submissionCount: subs.length,
     failureCount: subs.filter((s) => s.status !== "Accepted").length,
-    attemptsOnLatestAcceptedDay: attemptsOnLatestAcceptedDay(subs),
+    attemptsOnLatestAcceptedDay: latestDay,
     personalDifficulty: personal.personalDifficulty,
     assistanceLevel: personal.assistanceLevel,
+    struggleScore: struggle.score,
+    struggleSource: struggle.source,
   };
 }
 
@@ -555,8 +620,7 @@ function assistanceMix(members: ProblemSummary[]): AssistanceMix {
  * Roll one official tag into a TopicAnalytics row.
  * members = every problem that has this tag and at least one submission.
  *
- * cleanLatestSolveRate = of the solved problems, how many had
- *   attemptsOnLatestAcceptedDay === 1. Example: 7 of 10 → 0.7.
+ * weakness = average struggleScore over members. Example: 0, 0.5, 1 → 0.5.
  * recentFailureCount = non-Accepted submits inside [windowStart, evaluatedAt).
  * recentUnresolvedCount = still-unsolved problems that you touched in that window.
  * Does not decide what to practise next.
@@ -574,7 +638,8 @@ function summarizeTopic(
   }
 
   let solvedCount = 0;
-  let cleanSolveCount = 0;
+  let struggleTotal = 0;
+  let ratedCount = 0;
   let lastAttemptAt: number | null = null;
   let lastAcceptedAt: number | null = null;
   let recentFailureCount = 0;
@@ -588,12 +653,14 @@ function summarizeTopic(
       continue;
     }
 
-    if (p.attemptsOnLatestAcceptedDay != null) {
+    if (p.recordedStatus === "solved") {
       solvedCount += 1;
+    }
 
-      if (p.attemptsOnLatestAcceptedDay === 1) {
-        cleanSolveCount += 1;
-      }
+    struggleTotal += p.struggleScore;
+
+    if (p.struggleSource === "rating") {
+      ratedCount += 1;
     }
 
     if (
@@ -639,8 +706,8 @@ function summarizeTopic(
     topic,
     attemptedCount: members.length,
     solvedCount,
-    cleanLatestSolveRate:
-      solvedCount === 0 ? null : cleanSolveCount / solvedCount,
+    weakness: struggleTotal / members.length,
+    ratedCount,
     lastAttemptAt,
     lastAcceptedAt,
     daysSincePractice: days,
@@ -655,14 +722,11 @@ function summarizeTopic(
 }
 
 /**
- * Paginated explorer list. Newest lastAttemptAt first; frontendId tie-break.
- * Omits source code. Does not call LeetCode.
+ * Every attempted problem's summary, unpaginated and unsorted.
+ * For callers that rank across all problems (recommendations); the HTTP
+ * list should use listProblems, which pages and filters.
  */
-export function listProblems(
-  db: DatabaseSync,
-  opts: ListProblemsOptions = {}
-): Page<ProblemSummary> {
-  const { limit, offset } = pageBounds(opts.limit, opts.offset);
+export function listAllProblemSummaries(db: DatabaseSync): ProblemSummary[] {
   const { problems, tagsByProblem, subsByProblem } = loadHistory(db);
   const summaries: ProblemSummary[] = [];
 
@@ -673,10 +737,26 @@ export function listProblems(
       subsByProblem.get(problem.frontend_id) ?? []
     );
 
-    if (summary != null && matchesProblem(summary, opts)) {
+    if (summary != null) {
       summaries.push(summary);
     }
   }
+
+  return summaries;
+}
+
+/**
+ * Paginated explorer list. Newest lastAttemptAt first; frontendId tie-break.
+ * Omits source code. Does not call LeetCode.
+ */
+export function listProblems(
+  db: DatabaseSync,
+  opts: ListProblemsOptions = {}
+): Page<ProblemSummary> {
+  const { limit, offset } = pageBounds(opts.limit, opts.offset);
+  const summaries = listAllProblemSummaries(db).filter((p) =>
+    matchesProblem(p, opts)
+  );
 
   summaries.sort((a, b) => {
     const ta = a.lastAttemptAt ?? 0;

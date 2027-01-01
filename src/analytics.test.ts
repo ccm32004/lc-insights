@@ -109,7 +109,8 @@ test("unknown topic is no-data, not overdue", () => {
     assert.equal(page.items.length, 1);
     assert.equal(page.items[0].attemptedCount, 0);
     assert.equal(page.items[0].overdue, false);
-    assert.equal(page.items[0].cleanLatestSolveRate, null);
+    assert.equal(page.items[0].weakness, null);
+    assert.equal(page.items[0].ratedCount, 0);
     assert.deepEqual(page.items[0].officialDifficulty, {
       easy: 0,
       medium: 0,
@@ -192,13 +193,13 @@ test("personal fields: null by default; latest Accepted values when set", () => 
   }
 });
 
-test("topic weakness uses the latest solve day, so a clean redo beats a messy first solve", () => {
+test("unrated weakness uses the latest solve day, so a clean redo beats a messy first solve", () => {
   const db = createDatabase(":memory:");
   try {
     const today = T - (T % MS_PER_DAY);
     const longAgo = today - 300 * MS_PER_DAY;
 
-    // Messy in the past, clean redo today → counts as a clean latest solve.
+    // Messy in the past, clean redo today → score 0.
     seed(
       db,
       { id: "1", slug: "redo", title: "Redo", difficulty: "Easy", tags: ["Array"] },
@@ -210,7 +211,7 @@ test("topic weakness uses the latest solve day, so a clean redo beats a messy fi
       ]
     );
 
-    // Latest solve took 3 submits that day.
+    // Latest solve took 3 submits that day → score 0.5.
     seed(
       db,
       { id: "2", slug: "messy", title: "Messy", difficulty: "Medium", tags: ["Array"] },
@@ -221,7 +222,7 @@ test("topic weakness uses the latest solve day, so a clean redo beats a messy fi
       ]
     );
 
-    // Never solved → excluded from the rate (it shows up in unresolvedCount).
+    // Never solved → score 1.
     seed(
       db,
       { id: "3", slug: "stuck", title: "Stuck", difficulty: "Hard", tags: ["Array"] },
@@ -236,7 +237,55 @@ test("topic weakness uses the latest solve day, so a clean redo beats a messy fi
     assert.equal(array.attemptedCount, 3);
     assert.equal(array.solvedCount, 2);
     assert.equal(array.unresolvedCount, 1);
-    assert.equal(array.cleanLatestSolveRate, 0.5);
+    assert.equal(array.weakness, 0.5);
+    assert.equal(array.ratedCount, 0);
+  } finally {
+    db.close();
+  }
+});
+
+test("your rating beats submit counts in both directions", () => {
+  const db = createDatabase(":memory:");
+  try {
+    // One clean submit, but you needed the Solution → 1.
+    seed(
+      db,
+      { id: "1", slug: "looked-it-up", title: "Looked It Up", difficulty: "Easy", tags: ["Graph Theory"] },
+      [{ id: 10, at: T, status: "Accepted" }]
+    );
+
+    // Messy submits, but you rated it Easy with no help (typos) → 0.
+    seed(
+      db,
+      { id: "2", slug: "typos", title: "Typos", difficulty: "Medium", tags: ["Graph Theory"] },
+      [
+        { id: 20, at: T, status: "Wrong Answer" },
+        { id: 21, at: T + 1000, status: "Wrong Answer" },
+        { id: 22, at: T + 2000, status: "Accepted" },
+      ]
+    );
+
+    const rate = db.prepare(
+      `UPDATE submissions SET personal_difficulty = ?, assistance_level = ? WHERE submission_id = ?`
+    );
+    rate.run("Easy", "Solution", 10);
+    rate.run("Easy", "None", 22);
+
+    const problems = listProblems(db).items;
+    const lookedUp = problems.find((p) => p.frontendId === "1");
+    const typos = problems.find((p) => p.frontendId === "2");
+    assert.ok(lookedUp && typos);
+    assert.equal(lookedUp.struggleScore, 1);
+    assert.equal(lookedUp.struggleSource, "rating");
+    assert.equal(typos.struggleScore, 0);
+    assert.equal(typos.struggleSource, "rating");
+
+    const graphs = getTopicAnalytics(db, {
+      evaluatedAt: T + MS_PER_DAY,
+      topics: ["Graph Theory"],
+    }).items[0];
+    assert.equal(graphs.weakness, 0.5);
+    assert.equal(graphs.ratedCount, 2);
   } finally {
     db.close();
   }

@@ -5,6 +5,7 @@ data/*.db
 data/*.db-wal
 data/*.db-shm
 data/ingest-failures.jsonl
+data/settings.json
 dist/
 *.log
 .DS_Store

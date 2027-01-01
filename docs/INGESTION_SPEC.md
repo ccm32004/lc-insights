@@ -121,5 +121,10 @@ Chrome extension, live tracking, automated synchronization, personal feedback co
 - Before each step, explain what you will do, why, which files will change and relevant design trade-offs.
 - After each step, explain the code, how to run it, how to verify it, test results and any unresolved issues.
 - **Stop after each step and wait for my explicit approval before continuing.**
+- Work at **file granularity**, not “the whole numbered step in one go.”
+  - Before creating or editing a file, say **which file**, **what** you will change, and **why**.
+  - After the change, point at the file and **wait for approval** before touching another file (or running live ingest).
+  - Do not bundle unrelated edits, extra files, or the next sub-step into the same turn.
 - Prioritize my understanding. Keep explanations concise and avoid unnecessary abstractions, dependencies or speculative features.
+- Write explanations in readable sentences. Technical terms are fine. Do not stack shorthand or dump identifiers without saying what they do. Say what will happen, then which file, then why.
 - Do not silently change agreed architectural decisions. Explain and justify proposed changes first.

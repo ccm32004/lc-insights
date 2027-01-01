@@ -3,20 +3,30 @@
  * Does not call LeetCode. Bind is 127.0.0.1 so nothing on the LAN can hit it.
  *
  * Routes so far:
- *   GET /health              — is the process up, which .db file is open
- *   GET /api/problems        — search/filter your attempted problems
- *   GET /api/analytics/topics — per-tag or per-category counts (coverage, recency, struggles)
+ *   GET /health                       — is the process up, which .db file is open
+ *   GET /api/problems                 — search/filter your attempted problems
+ *   GET /api/analytics/topics         — per-tag or per-category counts + priority
+ *   GET /api/recommendations/review   — old problems to redo (maintenance / reinforcement)
+ *   GET /api/settings                 — settings the server loaded at startup
+ *
+ * Settings come from data/settings.json if it exists (see src/settings.ts).
+ * A bad settings file stops the server instead of starting with wrong numbers.
  */
+import fs from "node:fs";
 import path from "node:path";
 import express from "express";
 import type { RecordedStatus, TopicGrouping } from "./analytics";
 import { getTopicAnalytics, listProblems } from "./analytics";
 import { createDatabase, listTables } from "./db";
+import { categoryPriorities, parseDifficultyParam, recommendReview } from "./recommend";
+import type { RecommendMode } from "./recommend";
+import { DEFAULT_SETTINGS_PATH, loadSettings } from "./settings";
 
 const HOST = "127.0.0.1";
 const PORT = Number(process.env.PORT) || 3000;
 const dbPath = process.argv[2] || path.join("data", "leetcode.db");
 
+const settings = loadSettings();
 const db = createDatabase(dbPath);
 const app = express();
 
@@ -155,7 +165,8 @@ function optionalStringList(raw: unknown): string[] | undefined {
  * (one row per NeetCode-style group from src/topics.ts).
  * topics filters which tags/categories to return; omit it to get all of them.
  * recentWindowDays is the "recent struggles" window (default 30 if omitted).
- * reviewIntervalDays is how many days idle counts as overdue (default 30).
+ * reviewIntervalDays is how many days idle counts as overdue
+ * (defaults to your settings, which default to 30).
  * Throws if groupBy is some other word or any number is not an integer.
  */
 function topicsQuery(q: express.Request["query"]): {
@@ -188,10 +199,10 @@ function topicsQuery(q: express.Request["query"]): {
 
 /**
  * One JSON object per LeetCode tag (Array, DP, …) or, with groupBy=category,
- * per NeetCode-style category (Trees, Graphs, …). Not a ranked "practice this"
- * list. Each object is counts: attempted/solved, clean latest solve rate,
- * last practice, recent failures, overdue, plus Easy/Medium/Hard mix
- * (LeetCode and yours) and assistance mix. Notes are not included.
+ * per NeetCode-style category (Trees, Graphs, …). Category rows also get a
+ * 0–1 `priority` from your recency/weakness/coverage weights. Each object is
+ * counts: attempted/solved, weakness, last practice, recent failures, overdue,
+ * plus Easy/Medium/Hard mix (LeetCode and yours) and assistance mix.
  * Example: /api/analytics/topics?groupBy=category
  * Example: /api/analytics/topics?topics=Array,Hash%20Table&limit=5
  * Body: { evaluatedAt, items, total, nextOffset }. evaluatedAt is Date.now()
@@ -201,17 +212,105 @@ app.get("/api/analytics/topics", (req, res) => {
   try {
     const opts = topicsQuery(req.query);
     const evaluatedAt = Date.now();
-    const page = getTopicAnalytics(db, { evaluatedAt, ...opts });
+    const page = getTopicAnalytics(db, {
+      evaluatedAt,
+      ...opts,
+      reviewIntervalDays:
+        opts.reviewIntervalDays ?? settings.reviewIntervalDays,
+    });
 
-    res.json({ evaluatedAt, ...page });
+    // Priority is only meaningful per category, not per raw tag.
+    const items =
+      opts.groupBy === "category"
+        ? page.items.map((row) => ({
+            ...row,
+            priority: categoryPriorities([row], settings)[0].priority,
+          }))
+        : page.items;
+
+    res.json({ evaluatedAt, ...page, items });
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     res.status(400).json({ error: message });
   }
 });
 
+/**
+ * Turn GET /api/recommendations/review?mode=&category=&difficulty=&count=
+ * into the options recommendReview expects.
+ *
+ * mode is required: maintenance (overdue categories) or reinforcement
+ * (weak categories). difficulty is a comma list, e.g. Hard or Medium,Hard;
+ * omit it to use your settings. count is 1–10; omit it for the default 3.
+ * Throws if anything is missing or invalid.
+ */
+function reviewQuery(q: express.Request["query"]): {
+  mode: RecommendMode;
+  category?: string;
+  difficulty?: string[];
+  count?: number;
+} {
+  if (q.mode !== "maintenance" && q.mode !== "reinforcement") {
+    throw new Error("mode must be maintenance or reinforcement");
+  }
+
+  const category =
+    typeof q.category === "string" && q.category.trim() !== ""
+      ? q.category
+      : undefined;
+
+  const difficulty =
+    typeof q.difficulty === "string" && q.difficulty.length > 0
+      ? parseDifficultyParam(q.difficulty)
+      : undefined;
+
+  return {
+    mode: q.mode,
+    category,
+    difficulty,
+    count: optionalInt(q.count),
+  };
+}
+
+/**
+ * Old problems to redo. Each item is { problem, category, reason };
+ * problem is the same shape as a /api/problems row (title, url, …).
+ * Empty items is a valid answer, e.g. nothing overdue.
+ * Example: /api/recommendations/review?mode=maintenance
+ * Example: /api/recommendations/review?mode=reinforcement&category=Graphs&count=5
+ */
+app.get("/api/recommendations/review", (req, res) => {
+  try {
+    const opts = reviewQuery(req.query);
+    const result = recommendReview(db, {
+      ...opts,
+      evaluatedAt: Date.now(),
+      settings,
+    });
+
+    res.json(result);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    res.status(400).json({ error: message });
+  }
+});
+
+/**
+ * Settings the server loaded at startup, plus where the file lives and
+ * whether it exists. Read-only: change data/settings.json and restart.
+ */
+app.get("/api/settings", (_req, res) => {
+  res.json({
+    settings,
+    path: path.resolve(DEFAULT_SETTINGS_PATH),
+    fileExists: fs.existsSync(DEFAULT_SETTINGS_PATH),
+  });
+});
+
 const server = app.listen(PORT, HOST, () => {
-  console.error(`listening http://${HOST}:${PORT} db=${path.resolve(dbPath)}`);
+  console.error(
+    `listening http://${HOST}:${PORT} db=${path.resolve(dbPath)} settings=${path.resolve(DEFAULT_SETTINGS_PATH)}`
+  );
 });
 
 /** Stop accepting requests, close SQLite, then exit. Ctrl+C sends SIGINT. */
